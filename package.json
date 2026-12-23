@@ -1,0 +1,19 @@
+{
+  "name": "bnb-privacy-nym",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/pool.mjs",
+    "start:single": "node src/supervisor.mjs",
+    "test:source-ip": "node scripts/01_source_ip.mjs",
+    "test:rpc": "node scripts/02_bsc_rpc_latency.mjs",
+    "test:ipr": "node scripts/04_preferred_ipr_probe.mjs",
+    "bench": "node scripts/03_p1_bench.mjs",
+    "test": "node scripts/10_one_click_verify.mjs"
+  },
+  "dependencies": {
+    "@nymproject/mix-fetch": "^3.1.2",
+    "ethers": "^6.18.0",
+    "viem": "^2.58.15"
+  }
+}
