@@ -6,12 +6,16 @@ const checks = [];
 const check = (name, ok, detail = '') => { checks.push({ name, ok: Boolean(ok), detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ' · ' + detail : ''}`); };
 const j = async (path, opts) => (await fetch(BASE + path, opts)).json();
 const rpc = async (method, params = [], headers = {}) => {
-  const r = await fetch(`${BASE}/rpc`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-    signal: AbortSignal.timeout(40_000),
-  });
-  return { status: r.status, body: await r.json(), route: r.headers.get('x-route'), exitIp: r.headers.get('x-exit-ip') };
+  try {
+    const r = await fetch(`${BASE}/rpc`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      signal: AbortSignal.timeout(40_000),
+    });
+    return { status: r.status, body: await r.json(), route: r.headers.get('x-route'), exitIp: r.headers.get('x-exit-ip') };
+  } catch (e) {
+    return { status: 0, body: { error: { message: e.message } }, route: null, exitIp: null };
+  }
 };
 
 const pool = await j('/api/pool');

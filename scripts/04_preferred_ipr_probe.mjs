@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 
-const topo = await (await fetch('https://validator.nymtech.net/api/v1/nym-nodes/described')).json();
+const topo = await (await fetch('https://cdn1.media-platform.net/api/v1/nym-nodes/described')).json();
 const iprs = topo.data
   .filter(n => n.description?.declared_role?.exit_ipr && n.description?.ip_packet_router?.address)
   .map(n => n.description.ip_packet_router.address);

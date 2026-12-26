@@ -12,13 +12,16 @@ const BASE_PORT = Number(process.env.WORKER_BASE_PORT ?? 8788);
 // 生产默认 3：满足 N+1 冗余（实测单出口故障恢复约 100–136 s）
 const POOL_SIZE = Number(process.env.POOL_SIZE ?? 3);
 const RPC = 'https://bsc-dataseed.bnbchain.org';
-const TOPOLOGY_URL = 'https://validator.nymtech.net/api/v1/nym-nodes/described';
-const RESTART_DELAY_MS = Number(process.env.RESTART_DELAY_MS ?? 2000);
+// 使用 Nym 客户端内置的 CDN fronting 拓扑端点；validator.nymtech.net 在部分网络下 DNS 被污染
+const TOPOLOGY_URL = 'https://cdn1.media-platform.net/api/v1/nym-nodes/described';
+// 重建间隔过短会把 Nym CDN fronting 拓扑端点打到 429，默认 15 s 退避
+const RESTART_DELAY_MS = Number(process.env.RESTART_DELAY_MS ?? 15_000);
 // 出口配额：任何单一出口在最近 30 次路由中的占比不得超过该值，避免健康度加权导致流量集中
 const MAX_EXIT_SHARE = Number(process.env.MAX_EXIT_SHARE ?? 0.4);
 const scheduler = createScheduler({ maxConcurrency: 64, maxQueue: 128, queueTimeoutMs: 15_000 });
 
 const workers = new Map();
+const generation = new Map();
 const events = [];
 const exitHistory = [];
 const recentChoices = [];
@@ -55,6 +58,8 @@ const agent = createAgent({
 });
 
 const spawnWorker = async (id) => {
+  const g = (generation.get(id) ?? 0) + 1;
+  generation.set(id, g);
   const ipr = await nextIpr();
   const port = BASE_PORT + Number(id.replace(/\D/g, ''));
   const w = {
@@ -69,12 +74,12 @@ const spawnWorker = async (id) => {
   });
   w.child = child;
   child.on('exit', (code, signal) => {
-    if (w.status === 'retired') return;
+    if (w.status === 'retired' || generation.get(id) !== g) return;
     w.status = 'failed';
     w.health.lastError = `exit code=${code} signal=${signal}`;
     recordEvent('worker_exit', { workerId: id, code, signal });
     log(`${id} exited (code=${code}); respawn in ${RESTART_DELAY_MS} ms`);
-    setTimeout(() => spawnWorker(id), RESTART_DELAY_MS);
+    setTimeout(() => { if (generation.get(id) === g) spawnWorker(id); }, RESTART_DELAY_MS);
   });
   // 轮询 /health 直到就绪
   const deadline = Date.now() + 90_000;
@@ -93,11 +98,12 @@ const spawnWorker = async (id) => {
     } catch { /* 等待启动 */ }
     await new Promise(r => setTimeout(r, 1000));
   }
-  w.status = 'failed';
+  w.status = 'retired';
+  w.child?.kill('SIGKILL');
   w.health.lastError = 'health timeout 90s';
   recordEvent('worker_start_timeout', { workerId: id });
   log(`${id} start timeout; respawn in ${RESTART_DELAY_MS} ms`);
-  setTimeout(() => spawnWorker(id), RESTART_DELAY_MS);
+  setTimeout(() => { if (generation.get(id) === g) spawnWorker(id); }, RESTART_DELAY_MS);
 };
 
 const score = (w) => {
@@ -127,7 +133,15 @@ const updateHealth = (w, ok, latencyMs, error) => {
   const h = w.health;
   h.ewmaMs = h.ewmaMs ? 0.7 * h.ewmaMs + 0.3 * latencyMs : latencyMs;
   if (ok) { h.ok++; h.consecutiveFails = 0; h.lastError = null; w.requests++; }
-  else { h.fail++; h.consecutiveFails++; h.lastError = String(error).slice(0, 160); }
+  else {
+    h.fail++; h.consecutiveFails++; h.lastError = String(error).slice(0, 160);
+    if (w.status === 'ready' && h.consecutiveFails >= 6) {
+      recordEvent('worker_unhealthy', { workerId: w.id, consecutiveFails: h.consecutiveFails });
+      log(`${w.id} consecutiveFails=${h.consecutiveFails}; killing for respawn`);
+      w.status = 'failed';
+      w.child?.kill('SIGKILL');
+    }
+  }
 };
 
 const poolSummary = () => {
@@ -197,7 +211,14 @@ const VERIFY_FLOWS = [
 const VERIFY_REPEATS = 3;
 let verifyState = null;
 const median = a => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
-const sanitizeIp = ip => /^(\d{1,3}\.){3}\d{1,3}$/.test(ip) ? '198.51.100.24' : '203.0.113.7';
+// 不同真实 IP 映射到不同文档地址，避免脱敏后掩盖 mixnet/direct 的 IP 差异
+const ipMask = new Map();
+const DOC_IPS = ['198.51.100.24', '203.0.113.7', '192.0.2.10', '198.51.100.25'];
+const sanitizeIp = ip => {
+  if (!ip) return 'n/a';
+  if (!ipMask.has(ip)) ipMask.set(ip, DOC_IPS[ipMask.size % DOC_IPS.length]);
+  return ipMask.get(ip);
+};
 
 const verify = async () => {
   const w = pickWorker();
@@ -236,6 +257,7 @@ const verify = async () => {
 };
 
 const buildFullReport = () => {
+  ipMask.clear();
   const s = verifyState?.sourceIp, l = verifyState?.latency, m = scheduler.snapshot();
   const latRows = l ? VERIFY_FLOWS.map(([name]) => `| ${name} | ${l[name].mixnetMs} | ${l[name].directMs} |`).join('\n') : '| (未运行) | | |';
   return `# Routing Report: Nym-shielded BSC RPC (Enterprise Multi-Agent Gateway)

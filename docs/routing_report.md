@@ -1,6 +1,6 @@
 # Routing Report: Nym-shielded BSC RPC (Enterprise Multi-Agent Gateway)
 
-Node v22.23.3. Verified: 2026-12-23T14:10:39.761Z. RPC: https://bsc-dataseed.bnbchain.org. Verified by worker: w2
+Node v22.23.3. Verified: 2026-12-25T13:33:25.788Z. RPC: https://bsc-dataseed.bnbchain.org. Verified by worker: w2
 
 ## 1. Outbound flows
 
@@ -27,8 +27,8 @@ Result: PASS, the IPs differ
 
 | Host | Phase |
 |---|---|
-| validator.nymtech.net | setup |
-| nym-exit.ch-8.spectredao.net | setup |
+| cdn1.media-platform.net | setup |
+| node-10.privacymeow.fyi | setup |
 
 Result: PASS, no new TCP connection to a host other than the tunnel hosts
 Limits: the tunnel hosts are allowed after setup; reused sockets, UDP and other threads do not show.
@@ -37,10 +37,10 @@ Limits: the tunnel hosts are allowed after setup; reused sockets, UDP and other 
 
 | Flow | Mixnet ms | Direct ms |
 |---|---|---|
-| viem eth_blockNumber | 5216 | 283 |
-| viem eth_getBalance (WBNB) | 7647 | 303 |
-| viem eth_getCode (WBNB) | 1174 | 110 |
-| viem eth_call WBNB.totalSupply() | 927 | 103 |
+| viem eth_blockNumber | 5980 | 275 |
+| viem eth_getBalance (WBNB) | 850 | 99 |
+| viem eth_getCode (WBNB) | 1223 | 99 |
+| viem eth_call WBNB.totalSupply() | 731 | 94 |
 
 ## 5. Scheduling & resource metrics (P1)
 
@@ -49,9 +49,9 @@ Limits: the tunnel hosts are allowed after setup; reused sockets, UDP and other 
 | Policy | p1.0; public methods: eth_chainId, net_version, web3_clientVersion |
 | Concurrency limit / max queue | 64 / 128 |
 | Outcomes | {"ok":14} |
-| Latency p50 / p95 / p99 ms | 1190 / 15940 / 15940 (n=14) |
+| Latency p50 / p95 / p99 ms | 1038 / 7602 / 7602 (n=14) |
 | Peak queue depth | 0 |
-| Process RSS | 162 MB |
+| Process RSS | 63.4 MB |
 
 ## 6. Exit pool & failover (P2)
 
@@ -59,17 +59,17 @@ Limits: the tunnel hosts are allowed after setup; reused sockets, UDP and other 
 |---|---|
 | Pool size / ready | 3 / 3 |
 | Distinct exit IPs (masked) | 3: 198.51.100.10, 198.51.100.11, 198.51.100.12 |
-| Recent 20 successful flow exit IPs (masked) | 198.51.100.10, 198.51.100.11, 198.51.100.10, 198.51.100.11, 198.51.100.12, 198.51.100.11, 198.51.100.10, 198.51.100.11, 198.51.100.10, 198.51.100.12, 198.51.100.11, 198.51.100.10, 198.51.100.10 |
-| Worker distribution | w0:2 req (198.51.100.10, score=0.843) · w1:3 req (198.51.100.11, score=0.795) · w2:2 req (198.51.100.12, score=0.103) |
-| Failover events (last 20) | worker_exit@w0, worker_start_timeout@w1, worker_exit@w0, worker_exit@w1, worker_exit@w1, worker_exit@w1, worker_exit@w0, worker_exit@w1, worker_exit@w1, worker_exit@w0 |
+| Recent 20 successful flow exit IPs (masked) | 198.51.100.10, 198.51.100.11, 198.51.100.12, 198.51.100.11, 198.51.100.10, 198.51.100.11, 198.51.100.10, 198.51.100.11, 198.51.100.10, 198.51.100.12, 198.51.100.11, 198.51.100.10, 198.51.100.11 |
+| Worker distribution | w0:5 req (198.51.100.10, score=0.502) · w1:6 req (198.51.100.11, score=0.716) · w2:2 req (198.51.100.12, score=0.401) |
+| Failover events (last 20) | worker_exit@w0, worker_start_timeout@w0, worker_exit@w1, worker_start_timeout@w1 |
 
-Control-plane clearnet: nym-api topology discovery (validator.nymtech.net) and loopback routing to local tunnel workers (127.0.0.1:8788..). No app query is sent clearnet by the high-sensitivity pool.
+Control-plane clearnet: nym-api topology discovery (cdn1.media-platform.net) and loopback routing to local tunnel workers (127.0.0.1:8788..). No app query is sent clearnet by the high-sensitivity pool.
 
 ## 7. Agent ops loop & exit quota (P3)
 
 | Item | Value |
 |---|---|
 | Max exit share quota | 0.4 (window=30) |
-| Share30 per worker | w0=0.43 · w1=0.36 · w2=0.21 |
+| Share30 per worker | w0=0.36 · w1=0.43 · w2=0.21 |
 | Last agent run | n/a · approvalRequired=n/a · n/a |
 

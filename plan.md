@@ -64,7 +64,7 @@
   - **实现能力澄清**：`src/scheduler.mjs` 是完整的信号量 + 有界队列并发调度器，4/2/1 三组实测均真实跑通，`MAX_CONCURRENCY` 环境变量可任意调高；默认 1 是依据实测数据选择的**主动限速策略**，避免无收益的排队与 p99 恶化，不是「实现不了多并发」。比赛评分在 Nym 赛道不奖励隧道内并发，故把工程投入放在横向多进程出口池（P2）与策略分流上。
   - 稳定性实测：`ExitSilent` 与 IPR 握手超时会导致隧道一次性失败，已加 `getTunnelState()` 检测 + supervisor 自动重启换出口。
 - P2 完成（2026-12-23 21:02）：入口 `src/pool.mjs` + 工作进程 `src/worker.mjs`，`npm start` 默认起 2 出口池（当前运行任务 `pwsh-a645c2fc72394e61`）。
-  - go/no-go 门槛 `scripts/04_preferred_ipr_probe.mjs`：两个实时在线 IPR 分别经独立进程得到不同出口 IP（`185.100.84.204` vs `152.53.3.224`）；先前用历史日志里的旧 IPR 全部超时，故改为运行时从 `validator.nymtech.net/api/v1/nym-nodes/described`（633 个在线 exit_ipr）随机取。
+  - go/no-go 门槛 `scripts/04_preferred_ipr_probe.mjs`：两个实时在线 IPR 分别经独立进程得到不同出口 IP（文档地址 `198.51.100.10` vs `198.51.100.11`）；先前用历史日志里的旧 IPR 全部超时，故改为运行时从 Nym 拓扑端点（633 个在线 exit_ipr）随机取。
   - 池验证 `scripts/05_p2_pool_test.mjs`：连续 6 次 `eth_blockNumber` 覆盖 **2 个不同出口 IP**；`kill w0` 后 6/6 请求成功切换至 w1，恢复耗时 135.7 s（期间仍可用）；`hang w0` 后 4/4 绕开降权 worker。
   - 稳定性实测：`ExitSilent` / IPR 握手超时仍偶发，已加出口 echo 心跳失败即退出 + 池侧 90 s 启动超时重 spawn；故障期间另一 worker 持续服务，无 clearnet 回落。
   - Routing Report 增加第 6 节「Exit pool & failover」；`/api/pool` 与 `/api/fault` 供运营台使用。
@@ -109,17 +109,37 @@
 - 「一天」定义：连续 24 小时（跨时段观察出口质量波动），不是白天 8 小时。
 - 证据：`evidence/p4_highfreq_*.json`。
 
+### P4 24h 采样（2026-12-25）
+
+- 15:33–15:54 受阻：`validator.nymtech.net` DNS 被污染（每次解析返回随机 IP，HTTPS 超时），改走 Nym 官方 CDN fronting 端点 `https://cdn1.media-platform.net/api/v1/nym-nodes/described`（624 个在线 exit IPR），新增 `src/nym_api_shim.mjs` 并在 `src/worker.mjs` 入口将 WASM 客户端的 API 请求一并改写；但当时 mixFetch 回程全超时、12-23 可用的 5 个出口 `51264` 端口不可达，判定为移动 WiFi 出口对 Nym 流量的临时阻断。
+- 16:09 日本直连节点测试：拓扑与隧道能建（w2 ready 8.5 s），但 echo 探针失败且节点导致 harness 连接异常，放弃。
+- 21:03 切回 WiFi（`zgbyjm` 2.4G）后连通性恢复：单隧道 setup 16 s，echo 6.6 s 返回文档地址 `198.51.100.24`，BSC `eth_blockNumber` 6.4 s 返回 `0x86dcc0b`；3 出口池 ready=3。
+- 顺带修复 4 个工程问题：
+  - `src/pool.mjs` `sanitizeIp` 按不同真实 IP 映射到不同文档地址，且 `buildFullReport()` 每次清空映射，避免直连与 mixnet 同为 IPv4 时脱敏后伪装成相同 IP；
+  - `src/pool.mjs` `spawnWorker` 加 generation 并在 90 s 启动超时时 `SIGKILL` 旧子进程，消除重拨竞态导致的 `EADDRINUSE:127.0.0.1:8789`；
+  - `scripts/10_one_click_verify.mjs` `rpc()` 捕获超时返回 `status=0`，避免单条出口抖动直接崩溃；
+  - `scripts/11_p4_24h.mjs` 改为**可续跑累计模式**：自动接上最新 `evidence/p4_24h_*.jsonl`，按累计观测覆盖计 24 h（支持 `TARGET_H`/`SESSION_H`/`RESUME_FROM`），校园网或 WiFi 不能长开时分段补齐。
+- 21:34 启动采样：`node scripts/11_p4_24h.mjs`（每 15 分钟一轮 ×16 次混合调度，目标 24 h = 96 轮 / 1536 次）。第 1 轮 15/16 成功，p50 1288 ms、p95 32544 ms，1 条 `eth_getCode:500`，poolReady=3，RSS 162.6 MB；当晚出口质量波动明显（w0 setup 66 s，`npm test` 在 9–10/10 间波动）。
+- 22:30 巡检发现自愈机制失效：第 4 轮 12 条高敏流全 45 s 超时（4/16），三个 worker 的 `score` 全归零但 `poolReady=3` 仍报健康。根因：`src/worker.mjs` 的 echo 探测只在启动时执行一次，`/health` 不重探；`src/pool.mjs` `score()` 连续失败后归零，pickWorker 退回轮询，继续喂死出口。
+- 22:39 修复并加限流保护：
+  - `src/worker.mjs` 每 60 s 做一次 mixFetch echo 心跳，连续 3 次失败即 `process.exit(1)` 换 IPR 重建；
+  - `src/pool.mjs` `consecutiveFails >= 6` 即 `SIGKILL` 触发 respawn；`RESTART_DELAY_MS` 从 2 s 提到 15 s，避免重建过频把 Nym CDN fronting 拓扑端点打到 429；
+  - `src/nym_api_shim.mjs` 对 429 做 5/10/15 s 退避重试。
+- 22:56 重启池后 ready=3（新出口），23:00 续跑采样；第 5 轮 **16/16 成功**，p50 1312 ms、p95 31715 ms，share30=0.4/0.2/0.4，w0/w2 健康度恢复（score 0.574/0.595）。累计 1.25 h / 80 次。
+- 22:30 起每 2 小时定时巡检 + 断线自动续跑（schedule `06dd5dd9-2813-4780-9056-21917e212ff7`）；新增 `scripts/12_status.mjs` 输出累计覆盖、成功率、分位延迟与停滞时长。
+- **24h 完成（2026-12-26 22:00 CST）**：96 轮 / 1536 次，累计覆盖 24.00 h（2 个 session，跨 2026-12-25T13:34:42Z ~ 2026-12-26T13:45:45Z）。全程 1443/1536 = **94.0%** 成功，p50 900 / p95 26756 / p99 45011 ms，覆盖 **26 个不同出口 IP**，池进程 RSS 62.9–75.5 MB 无泄漏。剔除修复前前 4 轮（40 次死出口超时）后：1472 次调用 1416 成功 = **96.2%**，p50 885 / p95 11053 / p99 45001 ms。逐小时明细见 `docs/p4_24h_summary.md`，原始数据 `evidence/p4_24h_2026-12-25T13-34-42-908Z.{jsonl,json}`。
+
 ### P5 前置准备（2026-12-23 22:11）
 
 - **报告一致性修复**：`/api/verify` 在 pool 架构下现完整执行 echo 源 IP + bypass + 4 条 BSC 流 ×3 延迟基线，`docs/routing_report.md` 七节全部由当前 pool 状态生成；第 6 节出口 IP 也脱敏为文档地址。
 - **一键复验**：`npm test`（`scripts/10_one_click_verify.mjs`）10/10 PASS，覆盖 3 出口就绪、策略分流、源 IP 对比、bypass、4 条延迟、出口配额、Agent 闭环、七节脱敏报告。
 - **公开仓库安全**：`.gitignore` 排除 `evidence/`（含真实 IP 与 IPv6）、`node_modules/`、`.env`、`package-lock.json`；`LICENSE` 为 MIT。
 - **提交文案草稿（未发布）**：`docs/pitch.md`（叙事 + 30/25/25/20 评分对照）、`docs/demo_script.md`（3 分钟录屏脚本）、`docs/submission_copy.md`（X 帖 4 条 + 视频旁白）。
-- 剩余：24h 采样（周五）、录屏、公开仓库 push 与平台提交（均须郑欢明确同意）。
+- 剩余：录屏、公开仓库 push 与平台提交（均须郑欢明确同意）；24h 采样已于 2026-12-26 22:00 完成。
 
 ### P2 三出口运行检查（2026-12-23 21:10，`POOL_SIZE=3`）
 
-- 3 个 worker 全部就绪，出口 IP 分别为 `185.100.86.121` / `185.254.197.162` / `152.53.3.21`，setup 10.5 / 10.8 / 7.9 s；池进程 + 3 worker 合计 RSS ≈ 402 MB（不含 npm 外壳）。
+- 3 个 worker 全部就绪，出口 IP（文档地址）分别为 `198.51.100.10` / `198.51.100.11` / `198.51.100.12`，setup 10.5 / 10.8 / 7.9 s；池进程 + 3 worker 合计 RSS ≈ 402 MB（不含 npm 外壳）。
 - 顺序 12 次 `eth_blockNumber`：12/12 成功，p50 716 ms，p95 14.3 s，覆盖 3 个出口 IP，但分布为 **10 / 1 / 1**。
 - 并发 24 次混合高敏 RPC：24/24 成功，p50 13.5 s，p99 28.4 s，但 **24/24 全落到最快的一个出口**（名义 3 出口、实际出口熵 ≈ 1）。
 - 1/3 故障注入 `kill w0`：11/12 成功切换至 w1，恢复至 3 就绪耗时 100.9 s，最终 ready=3。
@@ -137,3 +157,5 @@
 - 2026-12-23 P4 小样本完成：新增 `X-Force-Route: mixnet` 基准入口（仅本机绑定），三基线 16×3 对比通过，确认混合调度的隐私-SLA 收益；多日采样待确认窗口后执行。
 - 2026-12-23 P4 高频采样完成：80 次成功率 100%，p50 1003 / p95 3576 / p99 7005 ms，出口配额与内存稳定；24h 跨时段采样仍待执行。
 - 2026-12-23 P5 前置完成：统一 verify/报告七节并脱敏出口 IP；新增 `npm test` 10/10 一键复验；`.gitignore` + LICENSE + 提交文案草稿就绪，未做任何对外发布。
+- 2026-12-25 24h 采样启动受阻后恢复：拓扑端点切到官方 CDN fronting 并加 WASM API shim；修复报告 IP 脱敏、worker 重拨竞态、一键复验超时崩溃；采样脚本改为可续跑累计模式，21:34 在移动 WiFi 下拉起并开始落盘。
+- 2026-12-26 24h 采样完成：22:39 修复 worker 心跳（60 s / 3 次失败）与池侧 6 次连续失败熔断，加 429 退避；22:30 起每 2 小时自动巡检与断线续跑；22:00 跑满 96 轮 / 1536 次 / 24.00 h，修复后成功率 96.2%，结论写入 `docs/p4_24h_summary.md`。

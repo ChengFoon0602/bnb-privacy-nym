@@ -1,4 +1,5 @@
 // P2 出口池工作进程：固定一个在线 IPR，独立隧道 + bypass 监控 + mixnet-only RPC。
+import './nym_api_shim.mjs';
 import dc from 'node:diagnostics_channel';
 import http from 'node:http';
 import { setupMixTunnel, mixFetch, getTunnelState } from '@nymproject/mix-fetch';
@@ -50,6 +51,22 @@ if (!(await probeExitIp())) {
   console.error(`[${WORKER_ID}] pinned IPR unhealthy (echo probe failed); exiting for respawn`);
   process.exit(1);
 }
+
+// 周期性 echo 心跳：IPR 到公网的出口失效时主动退出，让池换 IPR 重建
+let echoFails = 0;
+setInterval(async () => {
+  try {
+    phase = 'baseline';
+    const r = await mixFetch('https://icanhazip.com', { signal: AbortSignal.timeout(20_000) });
+    if (r.ok && /^(\d{1,3}\.){3}\d{1,3}$/.test((await r.text()).trim())) echoFails = 0;
+    else echoFails++;
+  } catch { echoFails++; }
+  phase = 'app';
+  if (echoFails >= 3) {
+    console.error(`[${WORKER_ID}] echo heartbeat failed ${echoFails}x; exiting for respawn`);
+    process.exit(1);
+  }
+}, 60_000).unref();
 
 const send = (res, status, body, headers = {}) => {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers });
