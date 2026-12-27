@@ -5,3 +5,11 @@ evidence/
 .env.*
 CON
 package-lock.json
+AGENTS.md
+plan.md
+docs/create_pat.md
+docs/demo_*
+docs/routing_report_draft.md
+docs/submission_copy.md
+scripts/*
+!scripts/10_one_click_verify.mjs
