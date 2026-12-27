@@ -24,9 +24,14 @@ th{color:var(--dim);font-weight:400}td.num{text-align:right;font-variant-numeric
 .bar.d{background:#3fb950}
 pre{background:#0d1117;border:1px solid var(--line);border-radius:4px;padding:10px;overflow:auto;max-height:220px;font-size:12px;white-space:pre-wrap;word-break:break-all}
 a{color:var(--accent);text-decoration:none}
+#demoBanner{display:none;position:fixed;top:0;left:0;right:0;z-index:20;background:#0d1117;border-bottom:1px solid #30363d;padding:8px 18px;font-size:13px;color:#58a6ff}
+#demoOverlay{display:none;position:fixed;inset:48px 40px 40px;z-index:15;background:#0d1117;border:1px solid #30363d;border-radius:8px;padding:20px;overflow:auto;box-shadow:0 12px 60px #000}
+#demoOverlay pre{max-height:none;font-size:12px}
 </style>
 </head>
 <body>
+<div id="demoBanner">DEMO · <span id="demoChapter">1/6 · Enterprise privacy routing gateway</span></div>
+<div id="demoOverlay"><pre id="demoOverlayText"></pre></div>
 <main>
   <h1>Nym-shielded BSC RPC <span id="status" class="pill pending">loading</span></h1>
   <div class="sub">BNB Privacy Hackathon · Nym Track · <span id="rpc"></span></div>
@@ -100,6 +105,16 @@ a{color:var(--accent);text-decoration:none}
 </main>
 <script>
 const $ = id => document.getElementById(id);
+const DEMO = new URLSearchParams(location.search).has('demo');
+const ipMap = new Map();
+const maskIp = ip => {
+  if (/^(127\.|198\.51\.100\.|203\.0\.113\.|192\.0\.2\.)/.test(ip)) return ip;
+  if (!ipMap.has(ip)) ipMap.set(ip, `198.51.100.${10 + ipMap.size}`);
+  return ipMap.get(ip);
+};
+const maskText = s => DEMO ? String(s)
+  .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, maskIp)
+  .replace(/\b[0-9a-f]{4}:[0-9a-f:]{8,}\b/gi, '203.0.113.7') : s;
 const WBNB = '0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c';
 const PARAMS = {
   eth_blockNumber: [],
@@ -107,15 +122,16 @@ const PARAMS = {
   eth_getCode: [WBNB, 'latest'],
   eth_call: [{ to: WBNB, data: '0x18160ddd' }, 'latest'],
 };
-const pill = (el, ok, text) => { el.className = 'pill ' + (ok ? 'pass' : 'fail'); el.textContent = text; };
+const pill = (el, ok, text) => { el.className = 'pill ' + (ok === undefined ? 'pending' : ok ? 'pass' : 'fail'); el.textContent = text; };
 
 function render(d) {
+  d = JSON.parse(maskText(JSON.stringify(d)));
   $('rpc').textContent = d.rpc;
   $('setupMs').textContent = d.setupMs + ' ms';
   $('hosts').textContent = (d.bypass?.tunnelHosts || []).join(', ') || '—';
   $('node').textContent = d.node;
   $('verifiedAt').textContent = d.verifiedAt ? 'verified: ' + d.verifiedAt : '';
-  pill($('status'), d.bypass?.pass, d.bypass?.pass ? 'TUNNEL OK' : 'BYPASS DETECTED');
+  pill($('status'), d.bypass?.pass, d.bypass === undefined ? 'EVIDENCE PENDING' : d.bypass?.pass ? 'TUNNEL OK' : 'BYPASS DETECTED');
 
   const s = d.sourceIp;
   $('ipRows').innerHTML = s
@@ -124,7 +140,7 @@ function render(d) {
     : '<tr><td colspan="3" class="sub">未运行</td></tr>';
   $('echoUsed').textContent = s ? 'echo service: ' + s.echoUsed : '';
 
-  pill($('bypass'), d.bypass?.pass, d.bypass?.pass ? 'PASS · 无绕过' : 'FAIL · 检出绕过');
+  pill($('bypass'), d.bypass?.pass, d.bypass === undefined ? '未运行' : d.bypass?.pass ? 'PASS · 无绕过' : 'FAIL · 检出绕过');
   $('bypassHosts').textContent = d.bypass?.pass
     ? 'setup hosts: ' + (d.bypass.tunnelHosts || []).join(', ') + '\napp 阶段新增直连: 0'
     : 'bypass hosts: ' + (d.bypass?.bypassHosts || []).join(', ');
@@ -139,7 +155,8 @@ function render(d) {
 }
 const load = async () => render(await (await fetch('/api/evidence')).json());
 const loadMetrics = async () => {
-  const d = await (await fetch('/api/metrics')).json();
+  let d = await (await fetch('/api/metrics')).json();
+  if (DEMO) d = JSON.parse(maskText(JSON.stringify(d)));
   $('metricsRows').innerHTML = [
     ['策略', `${d.policy.version} · 公开直连: ${d.policy.publicMethods.join(', ')}`],
     ['并发上限 / 最大队列 / 排队超时', `${d.config.maxConcurrency} / ${d.config.maxQueue} / ${d.config.queueTimeoutMs} ms`],
@@ -162,7 +179,8 @@ const loadMetrics = async () => {
   }
 };
 const loadAgent = async () => {
-  const d = await (await fetch('/api/agent/status')).json();
+  let d = await (await fetch('/api/agent/status')).json();
+  if (DEMO) d = JSON.parse(maskText(JSON.stringify(d)));
   const r = d.runs[0];
   $('agentRows').innerHTML = r ? [
     ['最近运行', `${r.at} · ${r.durationMs} ms · 审批门禁: ${r.approvalRequired ? 'REQUIRED' : 'AUTO'}`],
@@ -217,6 +235,47 @@ const fault = async (action) => {
 };
 $('faultKill').onclick = () => fault('kill');
 $('faultHang').onclick = () => fault('hang');
+
+if (DEMO) {
+  $('demoBanner').style.display = 'block';
+  const chapter = (text, anchor) => { $('demoChapter').textContent = text; if (anchor) anchor.scrollIntoView({ block: 'start', behavior: 'smooth' }); };
+  const probe = async (method) => {
+    $('method').value = method;
+    const t = performance.now();
+    const r = await fetch('/rpc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: PARAMS[method] }) });
+    $('probeMs').textContent = Math.round(performance.now() - t) + ' ms · HTTP ' + r.status;
+    $('probeOut').textContent = maskText(`[route=${r.headers.get('x-route')} sensitivity=${r.headers.get('x-sensitivity')} worker=${r.headers.get('x-worker-id')} exit=${r.headers.get('x-exit-ip')}]\n` + JSON.stringify(await r.json(), null, 2));
+    await loadMetrics();
+  };
+  const overlay = (title, text) => {
+    $('demoOverlayText').textContent = title + '\n\n' + maskText(text);
+    $('demoOverlay').style.display = 'block';
+    $('demoOverlay').scrollTop = 0;
+  };
+  const hideOverlay = () => { $('demoOverlay').style.display = 'none'; };
+  const timeline = [
+    [0, () => chapter('1/6 · Enterprise privacy routing gateway · 3 live IPR exits')],
+    [25, () => { chapter('2/6 · Policy routing · public direct / high-sensitivity mixnet', $('probe')); probe('eth_chainId').then(() => probe('eth_getBalance')); }],
+    [55, async () => { chapter('3/6 · Exit quota 0.4 · health EWMA · 6 probes', $('probe')); for (let i = 0; i < 6; i++) await probe('eth_getBalance'); }],
+    [90, async () => { chapter('4/6 · Agent ops loop · watchdog → risk → reporter → feedback', $('agentRun')); await (await fetch('/api/agent/run', { method: 'POST' })).json(); await loadAgent(); await loadMetrics(); }],
+    [110, async () => { chapter('4/6 · Fault injection: kill worker · zero clearnet fallback', $('faultKill')); await (await fetch('/api/fault', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'kill' }) })).json(); await new Promise(r => setTimeout(r, 4000)); await (await fetch('/api/agent/run', { method: 'POST' })).json(); await loadAgent(); await loadMetrics(); }],
+    [125, async () => { hideOverlay(); chapter('5/6 · Routing Report · 7 sections · IPs masked', $('verify')); render(await (await fetch('/api/verify', { method: 'POST' })).json()); await loadMetrics(); }],
+    [140, async () => { chapter('5/6 · Routing Report · 7 sections · IPs masked'); overlay('ROUTING REPORT (RFC 5737 masked)', await (await fetch('/api/report.md')).text()); }],
+    [155, () => { chapter('6/6 · Privacy–SLA tradeoff · 24h stability'); overlay('MEASURED TRADEOFF', [
+      'All-direct      p50    97 ms   privacy coverage   0%',
+      'All-mixnet      p99 31.97 s   privacy coverage 100%',
+      'Hybrid          p99  4.11 s   high-sensitivity 100%',
+      '',
+      '80-call high-frequency run: 80/80 passed (p50 1003 / p95 3576 / p99 7005 ms)',
+      '24h sampling: 96 rounds / 1536 calls / 24.00 h; 94.0% overall, 96.2% after self-healing; 26 exits',
+      'RSS 62.9–75.5 MB — no leak',
+      '',
+      'Boundary: mixnet caps around 100 KB/s — low-frequency, high-sensitivity actions only.',
+      'Concurrency and memory work lives in the scheduling and isolation layer.',
+    ].join('\n')); }],
+  ];
+  for (const [sec, fn] of timeline) setTimeout(fn, sec * 1000);
+}
 </script>
 </body>
 </html>

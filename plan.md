@@ -33,7 +33,7 @@
 | P1 策略 + 双池 + 有界队列 ✅ 已完成 | 策略表（敏感度分级、延迟预算、Agent 提升规则）；mixnet 池 / 直连池分流；有界并发队列与背压；高敏流 fail-closed；supervisor 出口失败自愈；`/api/metrics` 与 `/api/policy`；保留 `/api/verify` 与 `/api/report.md` | 见「当前状态」的三组并发对比实测；高敏流泄漏率 = 0 | 32 并发 p99 达 15.6 s 触发门槛 → 按实测调低 `maxConcurrency` 4→2→1，确认隧道内并发无益，扩容留给 P2 多进程出口池。**注意：默认 1 是主动限速调优，调度器本身完整支持多并发（实测 4/2/1，`MAX_CONCURRENCY` 可调），不是实现能力限制** |
 | P2 多出口池 + 故障切换 ✅ 已完成 | 从 nym-api 实时拓扑取在线 IPR 并随机分配；2 个独立 worker 进程各持固定 `preferredIpr` 隧道；健康度评分（成功率×EWMA 延迟×连败惩罚）+ 近同分轮询；故障注入 `kill` / `hang` 与自动重 spawn | 见「当前状态」；连续请求出口 IP 多样性、kill 切换成功率、hang 绕开率、恢复时间 | go/no-go 门槛已通过（双在线 IPR 出口 IP 不同）；实测旧 IPR 会失效，改为运行时从拓扑动态获取，保留失败退出+重 spawn 自愈 |
 | P3 Agent 闭环 + 运营台 ✅ 已完成 | 出口配额调度（修复 P2 负载下出口集中）；多 Agent 工作流（watchdog → risk → reporter/审批门禁 → feedback）；运营台增加闭环面板、出口占比与故障注入控件；Routing Report 第 7 节 | 见「当前状态」P3 实测；24 次调用出口分布 10/9/5，Agent 闭环无人工介入完成，报告随运行状态更新 | 配额目标 0.4 实测 0.417（30 窗口与 24 样本的边界误差），较 P2 的 24/24 集中显著改善；Agent 告警分级修正后无误报 |
-| P4 压测与证据固化（小样本已完成） | 三组对比基线（全 mixnet / 全直连 / 混合调度）；多日稳定性采样；脱敏 Routing Report + 附录（并发/内存/隐私指标） | 小样本 16×3 已通过；后续需扩大样本与跨天采样 | 数据不完整不进入提交 |
+| P4 压测与证据固化 ✅ 已完成 | 三组对比基线（全 mixnet / 全直连 / 混合调度）；24h 跨时段稳定性采样；脱敏 Routing Report + 附录（并发/内存/隐私指标） | 小样本 16×3 通过；80 次高频 p99 7.01 s；24h 采样 96 轮 / 1536 次 / 24.00 h，全程 94.0%、自愈修复后 96.2%，覆盖 26 个出口 | 已通过，见 `docs/p4_24h_summary.md` |
 | P5 提交四件套 | 公开仓库（README + license + 复现说明）、可访问网站、X 帖、2–3 分钟视频 pitch；按赛道要求补合作方表单 | 四件套齐全、提前 2 天提交 | 任何对外发布须经郑欢明确同意 |
 
 ## 4. 风险与回退
@@ -135,7 +135,9 @@
 - **一键复验**：`npm test`（`scripts/10_one_click_verify.mjs`）10/10 PASS，覆盖 3 出口就绪、策略分流、源 IP 对比、bypass、4 条延迟、出口配额、Agent 闭环、七节脱敏报告。
 - **公开仓库安全**：`.gitignore` 排除 `evidence/`（含真实 IP 与 IPv6）、`node_modules/`、`.env`、`package-lock.json`；`LICENSE` 为 MIT。
 - **提交文案草稿（未发布）**：`docs/pitch.md`（叙事 + 30/25/25/20 评分对照）、`docs/demo_script.md`（3 分钟录屏脚本）、`docs/submission_copy.md`（X 帖 4 条 + 视频旁白）。
-- 剩余：录屏、公开仓库 push 与平台提交（均须郑欢明确同意）；24h 采样已于 2026-12-26 22:00 完成。
+- **3 分钟演示视频完成（2026-12-27 20:56）**：`evidence/demo_pitch.mp4`（1260×840，H.264/AAC，3:00，内置烧录英文字幕 + 英文 AI 配音）。Demo 模式见 `public/index.html?demo=1`（自动按时间轴执行 RPC probe / 出口配额 / Agent 闭环 / kill 故障注入 / 完整验证 / 报告与权衡展示，全屏画面中真实 IP 全部映射为 RFC 5737 文档地址）。英文字幕 `docs/demo_subtitles_en.srt`，英文旁白 `docs/demo_narration_en.md`；配音生成脚本 `scripts/14_voiceover.ps1`（Windows SAPI Zira）与 `scripts/15_assemble_voiceover.py`，录屏脚本 `scripts/16_record_demo.py`。
+  - 配音方案说明：用户选择 edge-tts 神经语音，已安装 `edge-tts 7.4.3`，但当前网络阻断 `speech.platform.bing.com:443`，故先用离线 SAPI Zira 完成；网络允许时可用 edge-tts 重新生成 6 段 `evidence/voice/seg_*.wav` 后重跑 `15_assemble_voiceover.py` + `16_record_demo.py` 换声，无需改画面脚本。
+- 剩余：公开仓库 push 与平台提交（均须郑欢明确同意）；24h 采样与录屏均已完成。
 
 ### P2 三出口运行检查（2026-12-23 21:10，`POOL_SIZE=3`）
 
@@ -159,3 +161,4 @@
 - 2026-12-23 P5 前置完成：统一 verify/报告七节并脱敏出口 IP；新增 `npm test` 10/10 一键复验；`.gitignore` + LICENSE + 提交文案草稿就绪，未做任何对外发布。
 - 2026-12-25 24h 采样启动受阻后恢复：拓扑端点切到官方 CDN fronting 并加 WASM API shim；修复报告 IP 脱敏、worker 重拨竞态、一键复验超时崩溃；采样脚本改为可续跑累计模式，21:34 在移动 WiFi 下拉起并开始落盘。
 - 2026-12-26 24h 采样完成：22:39 修复 worker 心跳（60 s / 3 次失败）与池侧 6 次连续失败熔断，加 429 退避；22:30 起每 2 小时自动巡检与断线续跑；22:00 跑满 96 轮 / 1536 次 / 24.00 h，修复后成功率 96.2%，结论写入 `docs/p4_24h_summary.md`。
+- 2026-12-27 视频 Pitch 完成：Dashboard 增加 `?demo=1` 自动演示与 IP 脱敏；整理英文字幕 SRT 与英文旁白；生成 180 s 英文配音并烧录字幕合成 `evidence/demo_pitch.mp4`。
