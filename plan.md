@@ -136,7 +136,7 @@
 - **公开仓库安全**：`.gitignore` 排除 `evidence/`（含真实 IP 与 IPv6）、`node_modules/`、`.env`、`package-lock.json`；`LICENSE` 为 MIT。
 - **提交文案草稿（未发布）**：`docs/pitch.md`（叙事 + 30/25/25/20 评分对照）、`docs/demo_script.md`（3 分钟录屏脚本）、`docs/submission_copy.md`（X 帖 4 条 + 视频旁白）。
 - **3 分钟演示视频完成（2026-12-27 20:56）**：`evidence/demo_pitch.mp4`（1260×840，H.264/AAC，3:00，内置烧录英文字幕 + 英文 AI 配音）。Demo 模式见 `public/index.html?demo=1`（自动按时间轴执行 RPC probe / 出口配额 / Agent 闭环 / kill 故障注入 / 完整验证 / 报告与权衡展示，全屏画面中真实 IP 全部映射为 RFC 5737 文档地址）。英文字幕 `docs/demo_subtitles_en.srt`，英文旁白 `docs/demo_narration_en.md`；配音生成脚本 `scripts/14_voiceover.ps1`（Windows SAPI Zira）与 `scripts/15_assemble_voiceover.py`，录屏脚本 `scripts/16_record_demo.py`。
-  - 配音方案说明：用户选择 edge-tts 神经语音，已安装 `edge-tts 7.4.3`，但当前网络阻断 `speech.platform.bing.com:443`，故先用离线 SAPI Zira 完成；网络允许时可用 edge-tts 重新生成 6 段 `evidence/voice/seg_*.wav` 后重跑 `15_assemble_voiceover.py` + `16_record_demo.py` 换声，无需改画面脚本。
+  - 配音方案：用户选择 edge-tts 神经语音（`edge-tts 7.4.3`，`en-US-GuyNeural`）。首次测试时移动网络阻断 `speech.platform.bing.com:443`，先用离线 SAPI Zira 完成画面录制；切到香港节点后 `scripts/17_voiceover_edge.py` 生成 6 段神经语音（第 6 段 +40% 语速以塞进 25 s 窗口），重跑 `15_assemble_voiceover.py` 并与 `evidence/demo_raw.mp4` 重新混流，画面无需重录。
 - 剩余：公开仓库 push 与平台提交（均须郑欢明确同意）；24h 采样与录屏均已完成。
 
 ### P2 三出口运行检查（2026-12-23 21:10，`POOL_SIZE=3`）
